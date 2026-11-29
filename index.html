@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Šach: Sága o šachovnici</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="theme-color" content="#1a2024">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{--gold:#c9a050;--text:#e8e2d0;--panel:#1a2024;--light:#b9b3a4;--dark:#4a5150}
+*{box-sizing:border-box}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#23365a,#0b1220 70%);color:var(--text);font-family:Georgia,'Palatino Linotype',serif;padding:0 10px 20px}
+h1{font-size:1.5rem;text-align:center;color:var(--gold);letter-spacing:.05em;margin:16px 0 2px}
+.sub{text-align:center;opacity:.7;font-size:.9rem;margin-bottom:14px}
+.panel{max-width:520px;margin:0 auto 12px;background:var(--panel);border:2px solid var(--gold);border-radius:14px;padding:16px;text-align:center;box-shadow:inset 0 0 30px rgba(0,0,0,.5),0 4px 14px rgba(0,0,0,.4)}
+button{font:inherit;background:#243039;color:var(--gold);border:2px solid var(--gold);border-radius:10px;padding:9px 14px;margin:4px;cursor:pointer;font-size:1rem}
+button:hover{background:#4d3a24}
+button:disabled{opacity:.4;cursor:default}
+button.on{background:var(--gold);color:#241a0e}
+.hidden{display:none!important}
+#board{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);width:min(94vw,480px);aspect-ratio:1;margin:0 auto;border:4px solid var(--gold);border-radius:6px;overflow:hidden}
+.sq{position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.sq.l{background:linear-gradient(135deg,#cfc9b9,#a39e8c)} .sq.d{background:linear-gradient(135deg,#5b6563,#353d3c)}
+.sq.last.l{background:#d9c27a} .sq.last.d{background:#8a6d2e}
+.sq.sel{background:#5fa3d9!important}
+.sq.chk{background:#b83a2a!important}
+.sq.tg::after{content:"";position:absolute;width:30%;height:30%;border-radius:50%;background:rgba(20,20,20,.45);z-index:2;pointer-events:none}
+.sq.tg.cap::after{width:90%;height:90%;background:none;border:5px solid rgba(20,20,20,.5)}
+.pc{width:86%;height:86%;position:relative;z-index:1;pointer-events:none}
+.pc svg{width:100%;height:100%;stroke-width:2.5;stroke-linejoin:round}
+.pc.w svg{fill:#f5ecd2;stroke:#3a2412}
+.pc.b svg{fill:#2d3139;stroke:#d9b45a}
+#status{font-size:1.05rem;min-height:1.5em;margin-bottom:10px}
+#status small{display:block;opacity:.7;font-size:.85rem;margin-bottom:4px}
+.legend{max-width:520px;margin:12px auto 0;font-size:.85rem;opacity:.8;text-align:center;line-height:1.5}
+#die{font-size:2.6rem;width:70px;height:70px;line-height:70px;margin:10px auto;border:3px solid var(--gold);border-radius:12px}
+</style>
+</head>
+<body>
+<h1>ᛟ Sága o šachovnici ᛟ</h1>
+<div class="sub">Šach ve stínu Yggdrasilu</div>
+
+<div id="s0" class="panel">
+  <p>Vyber si obtížnost:</p>
+  <button data-d="easy">Učeň</button>
+  <button data-d="medium">Dračí loď</button>
+  <button data-d="hard">Ragnarök</button>
+</div>
+
+<div id="s1" class="panel hidden">
+  <p>Vyber si sudé nebo liché a hoď kostkou. Padne-li tvoje volba, hraješ bíle a začínáš.</p>
+  <div><button id="bEven">Sudé</button><button id="bOdd">Liché</button></div>
+  <div id="die">?</div>
+  <button id="bRoll" disabled>Hoď kostkou</button>
+  <div id="rollRes" style="margin-top:8px;min-height:2.5em"></div>
+  <button id="bStart" class="hidden">Vstoupit do boje</button>
+</div>
+
+<div id="s2" class="hidden">
+  <div id="status" class="panel"></div>
+  <div id="board"></div>
+  <div style="text-align:center;margin-top:12px"><button id="bNew">Nová hra</button></div>
+  <p class="legend">Jarl je král, Valkyrie dáma, Runový kámen věž, Völva střelec, Berserk jezdec a Bojovník pěšec. Vyber figuru kliknutím a pak cílové pole.</p>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const VAL={P:100,N:320,B:330,R:500,Q:900,K:0};
+const DIFF={easy:{name:'Učeň',depth:1,rnd:.6,noise:60},medium:{name:'Dračí loď',depth:2,rnd:0,noise:10},hard:{name:'Ragnarök',depth:3,rnd:0,noise:2}};
+const KN=[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+const KG=[[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+const DIAG=[[-1,-1],[-1,1],[1,-1],[1,1]], ORTH=[[-1,0],[1,0],[0,-1],[0,1]];
+const inB=(r,c)=>r>=0&&r<8&&c>=0&&c<8;
+
+const PIECE={
+P:`<svg viewBox="0 0 64 64"><circle cx="32" cy="20" r="9"/><path d="M26 30 H38 L42 46 H22 Z"/><path d="M20 46 H44 L48 54 H16 Z"/><rect x="12" y="54" width="40" height="6" rx="2"/></svg>`,
+N:`<svg viewBox="0 0 64 64"><path d="M20 56 V46 Q12 38 16 28 Q20 18 30 14 L34 6 L40 12 Q52 18 50 34 L48 56 Z"/><path d="M34 6 Q38 0 42 2 L40 8 Z"/><circle cx="38" cy="24" r="2" fill="none"/><rect x="14" y="56" width="40" height="6" rx="2"/></svg>`,
+B:`<svg viewBox="0 0 64 64"><circle cx="32" cy="6" r="3"/><path d="M32 6 Q40 14 40 30 Q40 46 46 56 H18 Q24 46 24 30 Q24 14 32 6 Z"/><path d="M32 18 V34" fill="none" stroke-width="3"/><rect x="14" y="56" width="36" height="6" rx="2"/></svg>`,
+R:`<svg viewBox="0 0 64 64"><path d="M16 58 V24 H22 V16 H28 V24 H36 V16 H42 V24 H48 V58 Z"/><path d="M28 38 V48 M28 42 L34 38 M28 46 L34 42" fill="none"/><rect x="12" y="56" width="40" height="6" rx="2"/></svg>`,
+Q:`<svg viewBox="0 0 64 64"><path d="M12 50 L8 18 L20 30 L32 12 L44 30 L56 18 L52 50 Z"/><circle cx="8" cy="18" r="3"/><circle cx="32" cy="12" r="3"/><circle cx="56" cy="18" r="3"/><rect x="12" y="52" width="40" height="6" rx="2"/></svg>`,
+K:`<svg viewBox="0 0 64 64"><path d="M29 4 H35 V12 H42 V18 H35 V26 H29 V18 H22 V12 H29 Z"/><path d="M22 58 Q22 40 32 32 Q42 40 42 58 Z"/><rect x="14" y="54" width="36" height="6" rx="2"/></svg>`
+};
+
+function startState(){
+  const rows="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR".split('/');
+  const b=[];
+  rows.forEach(r=>{for(const ch of r){if(/\d/.test(ch))for(let i=0;i<+ch;i++)b.push('.');else b.push(ch);}});
+  return {b,turn:'w',cr:{K:1,Q:1,k:1,q:1},last:null};
+}
+const isOwn=(p,side)=>p!=='.'&&(side==='w'?p===p.toUpperCase():p===p.toLowerCase());
+
+function attacked(b,s,by){
+  const w=by==='w',r=s>>3,c=s&7;
+  const pr=w?r+1:r-1;
+  for(const dc of [-1,1]){const rr=pr,cc=c+dc;if(inB(rr,cc)&&b[rr*8+cc]===(w?'P':'p'))return true;}
+  for(const [dr,dc] of KN){const rr=r+dr,cc=c+dc;if(inB(rr,cc)&&b[rr*8+cc]===(w?'N':'n'))return true;}
+  for(const [dr,dc] of KG){const rr=r+dr,cc=c+dc;if(inB(rr,cc)&&b[rr*8+cc]===(w?'K':'k'))return true;}
+  for(const [dirs,types] of [[ORTH,w?'RQ':'rq'],[DIAG,w?'BQ':'bq']])
+    for(const [dr,dc] of dirs){
+      let rr=r+dr,cc=c+dc;
+      while(inB(rr,cc)){const p=b[rr*8+cc];if(p!=='.'){if(types.includes(p))return true;break;}rr+=dr;cc+=dc;}
+    }
+  return false;
+}
+
+function pseudo(st){
+  const {b,turn,cr}=st,w=turn==='w',opp=w?'b':'w',out=[];
+  for(let s=0;s<64;s++){
+    const p=b[s];
+    if(!isOwn(p,turn))continue;
+    const t=p.toLowerCase(),r=s>>3,c=s&7;
+    const enemyOrEmpty=(rr,cc)=>{const q=b[rr*8+cc];return q==='.'||!isOwn(q,turn);};
+    if(t==='p'){
+      const dir=w?-1:1,start=w?6:1,fr=r+dir;
+      if(inB(fr,c)&&b[fr*8+c]==='.'){
+        out.push({f:s,t:fr*8+c});
+        if(r===start&&b[(r+2*dir)*8+c]==='.')out.push({f:s,t:(r+2*dir)*8+c});
+      }
+      for(const dc of [-1,1]){
+        if(inB(fr,c+dc)){const q=b[fr*8+c+dc];if(q!=='.'&&!isOwn(q,turn))out.push({f:s,t:fr*8+c+dc});}
+      }
+    } else if(t==='n'){
+      for(const [dr,dc] of KN){const rr=r+dr,cc=c+dc;if(inB(rr,cc)&&enemyOrEmpty(rr,cc))out.push({f:s,t:rr*8+cc});}
+    } else if(t==='k'){
+      for(const [dr,dc] of KG){const rr=r+dr,cc=c+dc;if(inB(rr,cc)&&enemyOrEmpty(rr,cc))out.push({f:s,t:rr*8+cc});}
+      const home=w?60:4,rk=w?'R':'r';
+      if(s===home&&!attacked(b,s,opp)){
+        if((w?cr.K:cr.k)&&b[home+1]==='.'&&b[home+2]==='.'&&b[home+3]===rk&&!attacked(b,home+1,opp)&&!attacked(b,home+2,opp))
+          out.push({f:s,t:home+2,cas:1});
+        if((w?cr.Q:cr.q)&&b[home-1]==='.'&&b[home-2]==='.'&&b[home-3]==='.'&&b[home-4]===rk&&!attacked(b,home-1,opp)&&!attacked(b,home-2,opp))
+          out.push({f:s,t:home-2,cas:1});
+      }
+    } else {
+      const dirs=t==='r'?ORTH:t==='b'?DIAG:[...ORTH,...DIAG];
+      for(const [dr,dc] of dirs){
+        let rr=r+dr,cc=c+dc;
+        while(inB(rr,cc)){
+          const q=b[rr*8+cc];
+          if(q==='.'){out.push({f:s,t:rr*8+cc});}
+          else{if(!isOwn(q,turn))out.push({f:s,t:rr*8+cc});break;}
+          rr+=dr;cc+=dc;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function applyMove(st,m){
+  const b=st.b.slice(),cr={...st.cr},p=b[m.f];
+  b[m.t]=p;b[m.f]='.';
+  if(p==='P'&&m.t<8)b[m.t]='Q';
+  if(p==='p'&&m.t>55)b[m.t]='q';
+  if(m.cas){
+    if(m.t===62){b[61]=b[63];b[63]='.';}
+    else if(m.t===58){b[59]=b[56];b[56]='.';}
+    else if(m.t===6){b[5]=b[7];b[7]='.';}
+    else if(m.t===2){b[3]=b[0];b[0]='.';}
+  }
+  if(p==='K'){cr.K=0;cr.Q=0;}
+  if(p==='k'){cr.k=0;cr.q=0;}
+  for(const sq of [m.f,m.t]){if(sq===63)cr.K=0;if(sq===56)cr.Q=0;if(sq===7)cr.k=0;if(sq===0)cr.q=0;}
+  return {b,turn:st.turn==='w'?'b':'w',cr,last:{f:m.f,t:m.t}};
+}
+
+function legal(st){
+  const opp=st.turn==='w'?'b':'w',kc=st.turn==='w'?'K':'k';
+  return pseudo(st).filter(m=>{const ns=applyMove(st,m);return !attacked(ns.b,ns.b.indexOf(kc),opp);});
+}
+function inCheck(st){
+  return attacked(st.b,st.b.indexOf(st.turn==='w'?'K':'k'),st.turn==='w'?'b':'w');
+}
+
+function evaluate(b){
+  let s=0;
+  for(let i=0;i<64;i++){
+    const p=b[i];if(p==='.')continue;
+    const t=p.toUpperCase(),r=i>>3,c=i&7;
+    const cen=(3.5-Math.abs(r-3.5))+(3.5-Math.abs(c-3.5));
+    let v=VAL[t];
+    if(t==='N'||t==='B')v+=cen*6;
+    if(t==='P')v+=cen*2;
+    s+=p===t?v:-v;
+  }
+  return s;
+}
+
+function negamax(st,depth,alpha,beta,ply){
+  const moves=legal(st);
+  if(moves.length===0)return inCheck(st)?-100000+ply:0;
+  if(depth===0){const e=evaluate(st.b);return st.turn==='w'?e:-e;}
+  const sorted=moves.map(m=>({m,v:st.b[m.t]!=='.'?VAL[st.b[m.t].toUpperCase()]:0})).sort((x,y)=>y.v-x.v);
+  let best=-Infinity;
+  for(const {m} of sorted){
+    const v=-negamax(applyMove(st,m),depth-1,-beta,-alpha,ply+1);
+    if(v>best)best=v;
+    if(best>alpha)alpha=best;
+    if(alpha>=beta)break;
+  }
+  return best;
+}
+
+function chooseMove(st,d){
+  const moves=legal(st);
+  if(d.rnd&&Math.random()<d.rnd)return moves[Math.floor(Math.random()*moves.length)];
+  let best=null,bv=-Infinity;
+  for(const m of moves){
+    const v=-negamax(applyMove(st,m),d.depth-1,-Infinity,Infinity,1)+Math.random()*d.noise;
+    if(v>bv){bv=v;best=m;}
+  }
+  return best;
+}
+
+let G=null,human='w',diffKey='medium',pick=null;
+
+// --- Výběr obtížnosti ---
+document.querySelectorAll('#s0 button').forEach(btn=>btn.onclick=()=>{
+  diffKey=btn.dataset.d;
+  $('s0').classList.add('hidden');
+  $('s1').classList.remove('hidden');
+});
+
+// --- Losování barvy ---
+$('bEven').onclick=()=>choose('even');
+$('bOdd').onclick=()=>choose('odd');
+function choose(p){
+  pick=p;
+  $('bEven').classList.toggle('on',p==='even');
+  $('bOdd').classList.toggle('on',p==='odd');
+  $('bRoll').disabled=false;
+}
+$('bRoll').onclick=()=>{
+  $('bRoll').disabled=true;
+  $('rollRes').textContent='';
+  let n=0;
+  const iv=setInterval(()=>{
+    $('die').textContent=1+Math.floor(Math.random()*6);
+    if(++n>=10){
+      clearInterval(iv);
+      const v=1+Math.floor(Math.random()*6),even=v%2===0;
+      $('die').textContent=v;
+      const won=(even&&pick==='even')||(!even&&pick==='odd');
+      human=won?'w':'b';
+      $('rollRes').innerHTML=`Padlo ${v} (${even?'sudé':'liché'}). `+(won
+        ?'Trefil jsi! Hraješ bíle a začínáš.'
+        :'Netrefil jsi. Hraješ černě, začíná počítač.');
+      $('bStart').classList.remove('hidden');
+    }
+  },80);
+};
+$('bStart').onclick=()=>{
+  $('s1').classList.add('hidden');
+  $('s2').classList.remove('hidden');
+  startGame();
+};
+$('bNew').onclick=()=>{
+  G=null;
+  $('s2').classList.add('hidden');
+  $('s1').classList.add('hidden');
+  $('s0').classList.remove('hidden');
+  $('bRoll').disabled=true;$('bStart').classList.add('hidden');
+  $('rollRes').textContent='';$('die').textContent='?';
+  $('bEven').classList.remove('on');$('bOdd').classList.remove('on');pick=null;
+};
+
+// --- Hra ---
+function startGame(){
+  G={st:startState(),diff:DIFF[diffKey],sel:null,tm:[],busy:false,over:null};
+  $('board').onclick=e=>{const el=e.target.closest('.sq');if(el)handle(+el.dataset.s);};
+  if(G.st.turn!==human)aiMove();else render();
+}
+
+function checkOver(){
+  if(legal(G.st).length)return;
+  if(inCheck(G.st))G.over=G.st.turn===human?'lose':'win';
+  else G.over='pat';
+}
+
+function handle(s){
+  if(!G||G.busy||G.over||G.st.turn!==human)return;
+  const b=G.st.b;
+  if(G.sel!==null){
+    const m=G.tm.find(x=>x.t===s);
+    if(m){
+      G.st=applyMove(G.st,m);
+      G.sel=null;G.tm=[];
+      checkOver();
+      if(G.over)render();else aiMove();
+      return;
+    }
+  }
+  if(isOwn(b[s],human)){
+    G.sel=s;
+    G.tm=legal(G.st).filter(m=>m.f===s);
+  } else {
+    G.sel=null;G.tm=[];
+  }
+  render();
+}
+
+function aiMove(){
+  G.busy=true;G.sel=null;G.tm=[];
+  render();
+  setTimeout(()=>{
+    const m=chooseMove(G.st,G.diff);
+    G.st=applyMove(G.st,m);
+    G.busy=false;
+    checkOver();
+    render();
+  },250);
+}
+
+function statusText(){
+  const info=`${human==='w'?'Hraješ bílými':'Hraješ černými'} · obtížnost: ${G.diff.name}`;
+  let msg;
+  if(G.over==='win')msg='Mat! Vyhrál jsi, skaldové o tobě budou zpívat.';
+  else if(G.over==='lose')msg='Mat. Počítač vyhrál, Valhalla tě volá.';
+  else if(G.over==='pat')msg='Pat, remíza. Bohové mlčí.';
+  else if(G.busy)msg='Počítač přemýšlí…';
+  else if(G.st.turn===human)msg='Tvůj tah'+(inCheck(G.st)?' — šach!':'');
+  else msg='Počítač táhne…';
+  return `<small>${info}</small>${msg}`;
+}
+
+function render(){
+  const b=G.st.b,flip=human==='b',last=G.st.last;
+  const chk=inCheck(G.st)?b.indexOf(G.st.turn==='w'?'K':'k'):-1;
+  let html='';
+  for(let i=0;i<64;i++){
+    const s=flip?63-i:i,r=s>>3,c=s&7;
+    let cls='sq '+((r+c)%2===0?'l':'d');
+    if(last&&(s===last.f||s===last.t))cls+=' last';
+    if(s===G.sel)cls+=' sel';
+    if(s===chk)cls+=' chk';
+    const tm=G.tm.find(m=>m.t===s);
+    if(tm)cls+=b[s]!=='.'?' tg cap':' tg';
+    const p=b[s];
+    const piece=p==='.'?'':`<div class="pc ${p===p.toUpperCase()?'w':'b'}">${PIECE[p.toUpperCase()]||''}</div>`;
+    html+=`<div class="${cls}" data-s="${s}">${piece}</div>`;
+  }
+  $('board').innerHTML=html;
+  $('status').innerHTML=statusText();
+}
+</script>
+<script>
+if('serviceWorker' in navigator){
+  window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+}
+</script>
+</body>
+</html>
